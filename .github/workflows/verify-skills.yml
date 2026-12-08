@@ -1,0 +1,63 @@
+name: Verify Skills, Links & Scripts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify Markdown links and README indexes
+        run: |
+          python - <<'EOF'
+          import re
+          from pathlib import Path
+
+          root = Path(".")
+          broken = []
+          link_re = re.compile(r"\[[^\]]+\]\(([^)#]+\.md)\)")
+
+          for md in root.rglob("*.md"):
+              text = md.read_text(encoding="utf-8", errors="ignore")
+              for rel in link_re.findall(text):
+                  if rel.startswith("http"):
+                      continue
+                  target = (md.parent / rel).resolve()
+                  if not target.exists():
+                      broken.append(f"{md} -> {rel}")
+
+          missing_index = []
+          for skill_dir in ("code-and-repo-security", "global-legal-compliance", "production-readiness-audit"):
+              readme = (root / skill_dir / "README.md").read_text(encoding="utf-8")
+              for ref in (root / skill_dir / "references").glob("*.md"):
+                  if ref.name not in readme:
+                      missing_index.append(f"{skill_dir}/README.md missing {ref.name}")
+
+          if broken or missing_index:
+              for err in broken + missing_index:
+                  print("ERROR:", err)
+              raise SystemExit(1)
+
+          print("All Markdown links and README indexes verified.")
+          EOF
+
+      - name: Smoke-test Python scripts
+        run: |
+          python code-and-repo-security/scripts/security_quick_scan.py .
+          python global-legal-compliance/scripts/compliance_quick_check.py .
+          python production-readiness-audit/scripts/launch_gate_check.py .
+          python production-readiness-audit/scripts/compliance_tracker.py --help > /dev/null
+          python production-readiness-audit/scripts/risk_quantifier.py --help > /dev/null
+          python production-readiness-audit/scripts/nist_process.py --help > /dev/null
